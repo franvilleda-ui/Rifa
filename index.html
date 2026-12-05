@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mi Rifa</title>
+<style>
+:root{--bg:#f6f4fb;--card:#fff;--tx:#1d1a29;--mu:#6b6680;--ac:#5b3fd1;--ln:#ddd8ee}
+@media(prefers-color-scheme:dark){:root{--bg:#14121c;--card:#1f1c2b;--tx:#f0eef8;--mu:#a29dba;--ac:#7c62f0;--ln:#36314a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}.card{background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:14px;margin:12px 0}
+label{display:block;font-size:.85rem;color:var(--mu);margin:8px 0 3px}
+input,select,textarea{width:100%;padding:10px;border-radius:9px;border:1px solid var(--ln);background:var(--bg);color:var(--tx);font:inherit}
+button{padding:10px 14px;border-radius:9px;border:1px solid var(--ac);background:var(--ac);color:#fff;font:inherit}
+button.sec,.n{background:transparent;color:var(--tx)}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px}.n{padding:12px 0;border-color:var(--ln)}
+.n.apartado{background:#f2b632;color:#241a00}.n.pagado{background:#1f9d61;color:#fff}.n.sel{background:var(--ac);color:#fff}
+.n:disabled{opacity:.6}.mu{color:var(--mu);font-size:.85rem}
+dialog{border:1px solid var(--ln);border-radius:14px;background:var(--card);color:var(--tx);width:min(92vw,400px)}
+</style></head><body><main><h1>🎟️ Mi Rifa</h1><div id="app">Cargando…</div></main><dialog id="dlg"></dialog>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,doc,collection,onSnapshot,writeBatch,setDoc,getDocs} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const fb=initializeApp({apiKey:"AIzaSyCvt1DbLK-2mjP8ZVktLPA05Bgt4EPTjbE",authDomain:"rifa-9e476.firebaseapp.com",projectId:"rifa-9e476",storageBucket:"rifa-9e476.firebasestorage.app",messagingSenderId:"670017697751",appId:"1:670017697751:web:4e4358f7db41741655fd92"});
+const db=getFirestore(fb),auth=getAuth(fb),$=s=>document.querySelector(s),app=$('#app'),dlg=$('#dlg');
+const publica=new URLSearchParams(location.search).get('r');
+let admin=false,rid=publica,rifa=null,lista=[],nums={},compras={},ganador=null,sel=new Set(),varios=false,subs=[];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const L=n=>'L '+Number(n).toLocaleString('es-HN');
+const clave=i=>String(i).padStart(String(rifa.total-1).length,'0');
+const R=(...p)=>doc(db,'rifas',rid,...p);
+const fallo=e=>{console.error(e);aviso(e.code==='permission-denied'?'Sin permiso. Puede que el número ya esté ocupado o la rifa cerrada.':'Ocurrió un error. Revisa tu conexión.')};
+function aviso(m,si){dlg.innerHTML=`<p>${esc(m)}</p><div class="row">${si?'<button id="si">Confirmar</button>':''}<button class="sec" id="no">Cerrar</button></div>`;if(!dlg.open)dlg.showModal();$('#no').onclick=()=>dlg.close();if(si)$('#si').onclick=()=>{dlg.close();si()}}
+async function copiar(t){try{await navigator.clipboard.writeText(t);aviso('Copiado. Ya puedes pegarlo en WhatsApp.')}catch{aviso('Copia este texto:');const a=document.createElement('textarea');a.rows=7;a.value=t;dlg.prepend(a)}}
+function limpiar(){subs.forEach(f=>f());subs=[]}
+function escuchar(ref,fn){subs.push(onSnapshot(ref,fn,fallo))}
+const mapa=s=>Object.fromEntries(s.docs.map(d=>[d.id,d.data()]));
+function abrir(id){limpiar();rid=id;rifa=null;nums={};compras={};ganador=null;sel.clear();varios=false;
+ escuchar(R(),s=>{rifa=s.data()||false;pintar()});
+ escuchar(collection(db,'rifas',id,'numeros'),s=>{nums=mapa(s);pintar()});
+ if(admin){escuchar(collection(db,'rifas',id,'compras'),s=>{compras=mapa(s);pintar()});escuchar(R('privado','ganador'),s=>{ganador=s.data();pintar()})}}
+function inicio(){limpiar();rid=null;escuchar(collection(db,'rifas'),s=>{lista=s.docs.map(d=>({id:d.id,...d.data()}));pintarInicio()})}
+function pintarInicio(){
+ if(!$('#nueva')){app.innerHTML=`<div id="lista"></div><form class="card" id="nueva"><h2>Nueva rifa</h2><label>Premio</label><input name="premio" required maxlength="80"><label>Precio por número (L)</label><input name="precio" type="number" min="0" step="any" required><label>Fecha del sorteo</label><input name="fecha" type="date" required><label>Cantidad de números</label><select name="total"><option>50</option><option selected>100</option><option>200</option><option>500</option><option>1000</option></select><div class="row"><button>Crear</button><button type="button" class="sec" id="salir">Cerrar sesión</button></div></form>`;
+  $('#salir').onclick=()=>signOut(auth);
+  $('#nueva').onsubmit=async e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target)),id=doc(collection(db,'rifas')).id;try{await setDoc(doc(db,'rifas',id),{premio:d.premio,precio:+d.precio,fecha:d.fecha,total:+d.total,cerrada:false});abrir(id)}catch(x){fallo(x)}}}
+ $('#lista').innerHTML='';for(const r of lista){const b=document.createElement('button');b.className='sec card';b.style.width='100%';b.textContent=r.premio+' · '+r.fecha;b.onclick=()=>abrir(r.id);$('#lista').append(b)}}
+function pintar(){
+ if(rifa===false){app.textContent='Esta rifa no existe.';return}if(!rifa)return;
+ const v=Object.values(nums),pag=v.filter(x=>x.e==='pagado').length;
+ app.innerHTML=`${admin?'<button class="sec" id="volver">← Mis rifas</button>':''}<div class="card"><h2>${esc(rifa.premio)}</h2><div class="mu">Sorteo: ${esc(rifa.fecha)} · ${L(rifa.precio)} por número</div>${rifa.cerrada?'<p><b>Rifa cerrada</b></p>':''}${admin?`<p>Cobrado: <b>${L(pag*rifa.precio)}</b><br>Por cobrar: <b>${L((v.length-pag)*rifa.precio)}</b></p>`:''}${ganador?`<p>🏆 ${esc(ganador.n)} · ${esc(ganador.nombre)} ${esc(ganador.tel)}</p>`:''}</div>
+ <p class="mu">Amarillo: apartado · Verde: pagado${admin?'':' · Elige hasta 5 números libres'}</p><div class="grid" id="g"></div>
+ <div class="row">${admin?`<button id="varios">${varios?'Vender seleccionados ('+sel.size+')':'Vender varios'}</button>${varios?'<button class="sec" id="canc">Cancelar</button>':''}<button id="pend">Pendientes</button><button id="link">Copiar enlace</button><button id="disp">Copiar disponibles</button><button id="sort">Sortear</button><button class="sec" id="del">Eliminar</button>`:rifa.cerrada?'':`<button id="apartar">Apartar (${sel.size})</button>`}</div>`;
+ for(const k of sel)if(nums[k])sel.delete(k);
+ for(let i=0;i<rifa.total;i++){const k=clave(i),b=document.createElement('button');b.textContent=k;b.className='n '+(nums[k]?.e||'')+(sel.has(k)?' sel':'');
+  b.disabled=admin?(varios&&!!nums[k]):(!!nums[k]||rifa.cerrada);
+  b.onclick=()=>{if(admin&&!varios)return formulario([k]);if(sel.has(k))sel.delete(k);else if(admin||sel.size<5)sel.add(k);else return aviso('Máximo 5 números por envío.');pintar()};$('#g').append(b)}
+ if(!admin){if($('#apartar'))$('#apartar').onclick=()=>sel.size?formulario([...sel].sort()):aviso('Elige al menos un número.');return}
+ $('#volver').onclick=()=>inicio();
+ $('#varios').onclick=()=>{if(!varios){varios=true;return pintar()}sel.size?formulario([...sel].sort()):aviso('Elige números libres.')};
+ if(varios)$('#canc').onclick=()=>{varios=false;sel.clear();pintar()};
+ $('#pend').onclick=pendientes;
+ $('#link').onclick=()=>copiar(location.origin+location.pathname+'?r='+rid);
+ $('#disp').onclick=()=>{const l=[];for(let i=0;i<rifa.total;i++)if(!nums[clave(i)])l.push(clave(i));copiar(`Rifa: ${rifa.premio}\nPrecio: ${L(rifa.precio)}\nSorteo: ${rifa.fecha}\nDisponibles: ${l.join(', ')}`)};
+ $('#sort').onclick=()=>{const p=Object.keys(nums).filter(k=>nums[k].e==='pagado');if(ganador)return aviso('Esta rifa ya tiene ganador.');if(!p.length)return aviso('No hay números pagados.');
+  aviso(`¿Sortear entre ${p.length} números pagados? La rifa quedará cerrada.`,async()=>{const lim=Math.floor(4294967296/p.length)*p.length,a=new Uint32Array(1);do crypto.getRandomValues(a);while(a[0]>=lim);const n=p[a[0]%p.length],b=writeBatch(db);b.set(R('privado','ganador'),{n,nombre:compras[n]?.nombre||'',tel:compras[n]?.tel||''});b.update(R(),{cerrada:true});try{await b.commit()}catch(e){fallo(e)}})};
+ $('#del').onclick=()=>aviso('¿Eliminar esta rifa y todos sus datos?',async()=>{try{const refs=[];for(const c of ['numeros','compras','privado'])(await getDocs(collection(db,'rifas',rid,c))).forEach(d=>refs.push(d.ref));refs.push(R());limpiar();for(let i=0;i<refs.length;i+=400){const b=writeBatch(db);refs.slice(i,i+400).forEach(r=>b.delete(r));await b.commit()}inicio()}catch(e){fallo(e)}});
+}
+function formulario(ks){const x=ks.length===1?compras[ks[0]]:null,est=ks.length===1?nums[ks[0]]?.e:null;
+ dlg.innerHTML=`<form id="f"><h2>${ks.join(', ')}</h2><p>Total: ${L(ks.length*rifa.precio)}</p><label>Nombre</label><input name="nombre" required maxlength="60" value="${esc(x?.nombre)}"><label>Teléfono</label><input name="tel" type="tel" required minlength="8" maxlength="20" value="${esc(x?.tel)}">${admin?`<label>Estado</label><select name="e"><option value="apartado">Apartado</option><option value="pagado" ${est==='pagado'?'selected':''}>Pagado</option></select>`:'<p class="mu">Tus datos solo los ve el organizador.</p>'}<div class="row"><button>${admin?'Guardar':'Apartar'}</button>${x?'<button type="button" id="rec">Copiar comprobante</button><button type="button" class="sec" id="lib">Liberar</button>':''}<button type="button" class="sec" id="no">Cerrar</button></div></form>`;
+ if(!dlg.open)dlg.showModal();$('#no').onclick=()=>dlg.close();
+ if(x){$('#rec').onclick=()=>copiar(`Comprobante de rifa\nPremio: ${rifa.premio}\nNúmero: ${ks[0]}\nComprador: ${x.nombre}\nValor: ${L(rifa.precio)}\nEstado: ${est==='pagado'?'PAGADO':'APARTADO'}\nSorteo: ${rifa.fecha}`);
+  $('#lib').onclick=async()=>{const b=writeBatch(db);b.delete(R('numeros',ks[0]));b.delete(R('compras',ks[0]));dlg.close();try{await b.commit()}catch(e){fallo(e)}}}
+ $('#f').onsubmit=async ev=>{ev.preventDefault();const d=Object.fromEntries(new FormData(ev.target));
+  if(admin&&ks.length>1&&ks.some(k=>nums[k]))return aviso('Alguien acaba de apartar uno de esos números. Vuelve a elegir.');
+  const b=writeBatch(db);ks.forEach(k=>{b.set(R('numeros',k),{e:admin?d.e:'apartado'});b.set(R('compras',k),{nombre:d.nombre.trim(),tel:d.tel.trim()})});dlg.close();
+  try{await b.commit();sel.clear();varios=false;pintar();if(!admin)aviso(`¡Apartaste ${ks.join(', ')}! El organizador confirmará tu pago.`)}catch(e){fallo(e)}};
+}
+function pendientes(){const g=new Map();for(const k of Object.keys(nums).sort())if(nums[k].e==='apartado'){const c=compras[k]||{nombre:'Sin datos',tel:''},id=JSON.stringify([c.nombre.toLowerCase(),c.tel]);if(!g.has(id))g.set(id,{...c,ks:[]});g.get(id).ks.push(k)}
+ const l=[...g.values()];dlg.innerHTML=`<h2>Pendientes</h2>${l.length?'':'<p>Nadie debe.</p>'}${l.map((p,i)=>`<div class="card"><b>${esc(p.nombre)}</b> ${esc(p.tel)}<br>${p.ks.join(', ')} · ${L(p.ks.length*rifa.precio)}<div class="row"><button data-c="${i}">Copiar cobro</button><button class="sec" data-p="${i}">Marcar pagado</button></div></div>`).join('')}<button class="sec" id="no">Cerrar</button>`;
+ if(!dlg.open)dlg.showModal();$('#no').onclick=()=>dlg.close();
+ dlg.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{const p=l[b.dataset.c];copiar(`Hola ${p.nombre}, tienes pendiente el pago de la rifa "${rifa.premio}". Números: ${p.ks.join(', ')}. Total: ${L(p.ks.length*rifa.precio)}.`)});
+ dlg.querySelectorAll('[data-p]').forEach(x=>x.onclick=async()=>{const b=writeBatch(db);l[x.dataset.p].ks.forEach(k=>b.set(R('numeros',k),{e:'pagado'}));dlg.close();try{await b.commit()}catch(e){fallo(e)}})}
+if(publica)abrir(publica);
+else onAuthStateChanged(auth,u=>{limpiar();admin=!!u;if(u)return inicio();app.innerHTML='<div class="card"><p>Acceso del organizador</p><button id="entrar">Entrar con Google</button></div>';$('#entrar').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(fallo)});
+</script></body></html>
